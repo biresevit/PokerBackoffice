@@ -131,8 +131,53 @@ def machine_health(row):
     if row.get("average_cpu") is not None and row["average_cpu"]>=90: warnings.append("CPU has averaged at least 90% for 15 minutes")
     if row.get("average_memory") is not None and row["average_memory"]>=90: warnings.append("Memory usage has averaged at least 90% for 15 minutes")
     if row.get("average_disk") is not None and row["average_disk"]>=90: warnings.append("Disk has less than 10% free space")
+    code,seen,since=row.pop("lobby_error",None),row.pop("lobby_error_seen",None),row.pop("lobby_error_since",None)
+    row["lobby_error"]=None
+    # Reported by the PC once a minute while its lobby scans fail; an older report is from a stopped scan loop.
+    if row["online"] and code and seen and seen>=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(seconds=180):
+        row["lobby_error"]={"code":code,"since":since,"message":lobby_error_message(code)}
+        warnings.append(f"Lobby scan failing{for_duration(since)}: {row['lobby_error']['message']}")
     row["warnings"]=warnings
     return row
+
+
+# A stale lobby means no seat can be confirmed (ring entries show 0) and no table is joined.
+LOBBY_STALE_SECONDS=300
+LOBBY_CONSEQUENCE="no seat can be confirmed (ring entries show 0) and no new tables are joined"
+
+
+def lobby_error_message(code):
+    """Plain-language cause of a lobby scan failure from the PC's reported site error code."""
+    c=str(code or "").upper()
+    if c=="API_KEY_EXPIRED":
+        return f"the casino's client API key for this site has expired, so {LOBBY_CONSEQUENCE}. Ask the casino for a new key."
+    if c.startswith("API_KEY") or c in ("INVALID_API_KEY","HTTP_401","HTTP_403","UNAUTHORIZED","FORBIDDEN","ORIGIN_NOT_ALLOWED"):
+        return (f"the casino rejects this site's client API key or origin ({code}), so {LOBBY_CONSEQUENCE}. "
+                "Check the key and allowed origin with the casino.")
+    if "RATE_LIMIT" in c or c=="HTTP_429":
+        return f"the casino is rate-limiting lobby requests ({code}); seats are confirmed again once it answers."
+    if "MAINTENANCE" in c:
+        return f"the casino reports maintenance ({code}), so {LOBBY_CONSEQUENCE}."
+    if c in ("SCAN_TIMEOUT","TIMEOUT","TIMEOUTERROR","NETWORK","CONNECTIONERROR","NO_ANSWER"):
+        return f"the casino does not answer the lobby request ({code}), so {LOBBY_CONSEQUENCE}."
+    return f"the casino refuses the lobby listing ({code}), so {LOBBY_CONSEQUENCE}."
+
+
+def for_duration(since):
+    if not since:return ""
+    minutes=max(0,int((datetime.now(timezone.utc).replace(tzinfo=None)-since).total_seconds()//60))
+    return f" for {minutes//60} h {minutes%60} min" if minutes>=60 else f" for {minutes} min"
+
+
+def lobby_warning(machines, last_snapshot):
+    """Site-level fallback that needs no PC report: enabled PCs are online but the lobby snapshot is stale."""
+    observers=[m for m in machines if m["online"] and m.get("enabled")]
+    if not observers or any(m.get("lobby_error") for m in machines):return None
+    now=datetime.now(timezone.utc).replace(tzinfo=None)
+    if last_snapshot and last_snapshot>=now-timedelta(seconds=LOBBY_STALE_SECONDS):return None
+    age=f"has not been updated{for_duration(last_snapshot)}" if last_snapshot else "has never been received"
+    return {"machine":"Lobby","message":f"Lobby data {age} although {len(observers)} enabled machine(s) are online: "
+            f"no PC can list the casino lobby, so {LOBBY_CONSEQUENCE}. Ask AI diagnosis or request machine logs for the cause."}
 
 
 @dataclass(frozen=True)
@@ -858,7 +903,8 @@ class Store:
             FROM scheduler.AccountPolicy p JOIN dbo.BotAccount b ON b.BotAccountId=p.BotAccountId
             WHERE p.SiteId=%s AND p.DeletedUtc IS NULL""",site_id)
         machines = self.db.rows("""SELECT m.MachineId AS id,COALESCE(x.HostName,m.Description) AS name,
-            a.IsReady AS ready,a.LastHeartbeatUtc AS heartbeat,
+            a.IsReady AS ready,a.LastHeartbeatUtc AS heartbeat,a.IsEnabled AS enabled,
+            a.LobbyErrorCode AS lobby_error,a.LobbyErrorSinceUtc AS lobby_error_since,a.LobbyErrorUtc AS lobby_error_seen,
             averages.AvgCpu AS average_cpu,averages.AvgMemory AS average_memory,averages.AvgDisk AS average_disk
             FROM dbo.CustomerMachine m LEFT JOIN backoffice.MachineMetadata x ON x.MachineId=m.MachineId
             JOIN scheduler.MachineAssignment a ON a.MachineId=m.MachineId AND a.SiteId=%s
@@ -892,6 +938,9 @@ class Store:
         online=sum(1 for machine in machines if machine["online"])
         warnings=[{"machine":m["name"] or f"Machine {m['id']}","message":warning}
                   for m in machines for warning in m["warnings"]]
+        last_snapshot=self.db.one("SELECT MAX(FullSnapshotUtc) AS last FROM scheduler.LobbyTable WHERE SiteId=%s",site_id)["last"]
+        stale=lobby_warning(machines,last_snapshot)
+        if stale:warnings.insert(0,stale)
         offline_machines=sorted(({"machine":m["name"] or f"Machine {m['id']}","heartbeat":m["heartbeat"]}
                                  for m in machines if not m["online"]),
                                 key=lambda m:(m["heartbeat"] is not None,m["heartbeat"] or datetime.min))
