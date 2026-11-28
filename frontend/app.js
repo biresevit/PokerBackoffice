@@ -10,7 +10,7 @@ import {installUpdates} from './updates-ui.js?v=20261108.machines';
 import {installChat} from './chat-ui.js?v=20261111.bluffchat1';
 import {installCasinoSettings} from './casino-settings.js?v=20261111.solver1';
 import {installMachineLogs} from './machine-logs.js?v=20261104.logs1';
-import {installDiagnostics} from './diagnostics-ui.js?v=20261120.followups1';
+import {installDiagnostics} from './diagnostics-ui.js?v=20261123.schedulehistory1';
 const $ = (s, root = document) => root.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const names = {overview:'Overview', accounts:'Accounts', schedule:'Weekly schedule', tables:'Live tables', chat:'Chat', tasks:'Tasks', sessions:'Sessions', stakes:'Stakes', machines:'Machines', monitoring:'Monitoring', updates:'Updates', histories:'Hand histories', winnings:'Winnings'};
@@ -199,8 +199,12 @@ pages.overview=async gen=>{
   if(!render(gen,`Your ${esc(state.site.name)} operation at a glance.`,stats([...overviewFormats.map(([fmt,label])=>{const e=formatEntries(d,fmt);return [label,e.value,e.note];}),['Human ring seats',d.human_seats?.humans ?? (d.human_seats?.fresh_tables>0?`≥${d.human_seats.observed_humans}`:'Unknown'),d.human_seats?`${d.human_seats.fresh_tables}/${d.human_seats.total_tables} fresh tables · observed ${date(d.human_seats.at)}`:'No fresh human-seat sample'],['Accounts',d.accounts,`${d.synthetic_accounts} simulation-only accounts`],['Machines',`${d.machine_summary.online} / ${d.machines.length}`,`${d.machine_summary.online} online · ${d.machine_summary.offline} offline`],['Hand histories',d.hand_histories.today||0,`${d.hand_histories.last_30_days||0} during the last 30 days`]])+trend+`<div class="grid-2">${card('System health',`<div class="card-body"><h3>${d.machine_summary.online} machines online · ${d.machine_summary.offline} offline</h3>${machineHealth}<a class="button" href="#machines">View machines →</a></div>`)}${card('Weekly operation',`<div class="card-body"><p>${pill(d.schedule.enabled?'Enabled':'Scheduling paused',d.schedule.enabled?'green':'orange')}</p><h3>${Object.values(d.windows||{}).reduce((n,x)=>n+x,0)} recurring windows</h3><p>${overviewFormats.map(([fmt])=>`${chartFormatLabels[fmt]}: ${(d.windows||{})[fmt]||0}`).join(' · ')}</p><p>Timezone: ${esc(d.schedule.timezone)}</p><a class="button" href="#schedule">Edit schedule →</a></div>`)}</div>`))return;
   let refreshingEntries=false;clearInterval(state.poll);state.poll=setInterval(async()=>{if(refreshingEntries||gen!==state.generation)return;refreshingEntries=true;try{const latest=await siteApi('overview');if(gen===state.generation){const cards=document.querySelectorAll('#workspace .stats .stat');overviewFormats.forEach(([fmt],i)=>{const card=cards[i];if(!card)return;const e=formatEntries(latest,fmt);$('.stat-value',card).textContent=e.value;$('.stat-note',card).textContent=e.note;});const humanCard=cards[overviewFormats.length];if(humanCard){$('.stat-value',humanCard).textContent=latest.human_seats?.humans ?? (latest.human_seats?.fresh_tables>0?`≥${latest.human_seats.observed_humans}`:'Unknown');$('.stat-note',humanCard).textContent=latest.human_seats?`${latest.human_seats.fresh_tables}/${latest.human_seats.total_tables} fresh tables · observed ${date(latest.human_seats.at)}`:'No fresh human-seat sample';}await refreshMtts();}}catch{}finally{refreshingEntries=false;}},15000);
   const loadChart=async request=>{
-    const version=++panelVersion,result=await request;if(gen!==state.generation||version!==panelVersion)return;
+    const version=++panelVersion;
     const holder=$('#entry-trend-panel');
+    holder.setAttribute('aria-busy','true');
+    holder.innerHTML=`<div class="loading" role="status"><span class="spinner" aria-hidden="true"></span>Loading ${chartFormat()==='MTT'?'MTT activity':'activity chart'}...</div>`;
+    const result=await request;if(gen!==state.generation||version!==panelVersion)return;
+    holder.removeAttribute('aria-busy');
     if(result.error){holder.innerHTML=`<div class="notice">Activity could not be loaded. Your summary is still available.</div><button class="button" id="entry-chart-retry">Retry</button>`;$('#entry-chart-retry').onclick=()=>{holder.innerHTML='<p class="sub">Loading activity…</p>';loadChart(metricsRequest());};return;}
     const metrics=result.data;
     const isMtt=metrics.view==='tournaments';

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 import hashlib
 import json
 import random
@@ -30,17 +31,18 @@ def scheduled_target(schedule, instant=None):
                  and row["start_minute"] <= minute < row["end_minute"]), 0)
 
 
-def entry_history_points(schedule, intervals, start, stop, step_minutes):
+def entry_history_points(schedule, intervals, start, stop, step_minutes, *, target_at=None, schedule_changes=()):
     """Keep exact entry transitions and schedule changes alongside regular ticks."""
-    stamps={start,stop}
+    target_at = target_at or (lambda stamp: scheduled_target(schedule,stamp))
+    stamps={start,stop,*schedule_changes}
     cursor=start
     while cursor<stop:
         stamps.add(cursor)
         cursor+=timedelta(minutes=step_minutes)
-    previous=scheduled_target(schedule,start)
+    previous=target_at(start)
     cursor=start.replace(second=0,microsecond=0)+timedelta(minutes=1)
     while cursor<=stop:
-        target=scheduled_target(schedule,cursor)
+        target=target_at(cursor)
         if target!=previous:
             stamps.add(cursor)
         previous=target
@@ -55,7 +57,7 @@ def entry_history_points(schedule, intervals, start, stop, step_minutes):
     points=[]
     for stamp in sorted(stamps):
         running+=events.get(stamp,0)
-        points.append({"at":stamp,"scheduled":scheduled_target(schedule,stamp),"running":running})
+        points.append({"at":stamp,"scheduled":target_at(stamp),"running":running})
     return points
 
 
@@ -446,8 +448,36 @@ class Store:
             raise Error(400, "Unknown IANA timezone")
         self.db.execute("UPDATE scheduler.Site SET TimeZone=%s WHERE SiteId=%s", zone, site_id)
         self.db.execute("EXEC scheduler.SetSchedule @SiteId=%s,@WindowsJson=%s,@Format=%s", site_id, json.dumps(values), fmt)
-        self.audit("schedule.update", site_id, {"format": fmt, "timezone": zone, "windows": values})
+        self.audit("schedule.update", site_id, {"format": fmt, "timezone": zone, "enabled": bool(site["enabled"]), "windows": values})
         return {"version": site["version"] + 1}
+
+    def historical_schedule(self, site_id, fmt, start, stop):
+        """Return the baseline audit snapshot and edits within the requested interval."""
+        site = self.site(site_id)
+        bounds = (start.replace(tzinfo=None), stop.replace(tzinfo=None))
+        scope = (self.ctx.customer_id, str(site_id), "schedule.update", fmt)
+        rows = self.db.rows("""SELECT Id, CreatedUtc, DetailJson FROM (
+              SELECT TOP(1) Id, CreatedUtc, DetailJson FROM backoffice.AuditLog
+              WHERE CustomerId=%s AND Entity=%s AND Action=%s
+              AND JSON_VALUE(DetailJson,'$.format')=%s AND CreatedUtc<=%s
+              ORDER BY CreatedUtc DESC, Id DESC
+            ) baseline
+            UNION ALL
+            SELECT Id, CreatedUtc, DetailJson FROM backoffice.AuditLog
+            WHERE CustomerId=%s AND Entity=%s AND Action=%s
+            AND JSON_VALUE(DetailJson,'$.format')=%s AND CreatedUtc>%s AND CreatedUtc<=%s
+            ORDER BY CreatedUtc, Id""", *scope, bounds[0], *scope, *bounds)
+        snapshots=[]
+        for row in rows:
+            detail=json.loads(row["DetailJson"])
+            snapshots.append((row["CreatedUtc"].replace(tzinfo=timezone.utc), {
+                "timezone": detail["timezone"],
+                "enabled": detail.get("enabled",True),
+                "windows": [{"weekday":w["Weekday"],"start_minute":w["StartMinute"],
+                             "end_minute":w["EndMinute"],"target":w["TargetEntries"]}
+                            for w in detail["windows"]],
+            }))
+        return snapshots
 
     def stakes(self, site_id):
         site = self.site(site_id)
@@ -918,7 +948,18 @@ class Store:
             row["seated"].replace(tzinfo=timezone.utc),
             row["closed"].replace(tzinfo=timezone.utc) if row["closed"] else None
         ) for row in rows]
-        points = entry_history_points(schedule, intervals, start, stop, step_minutes)
+        historical = fmt in ("RING", "SNG")
+        options = {}
+        if historical:
+            versions = self.historical_schedule(site_id, fmt, start, stop)
+            stamps = [stamp for stamp,_ in versions]
+            def historical_target(stamp):
+                if stamp == stop and requested_stop > stop:
+                    return scheduled_target(schedule,stamp)
+                index = bisect_right(stamps,stamp)-1
+                return scheduled_target(versions[index][1],stamp) if index>=0 else None
+            options = dict(target_at=historical_target, schedule_changes=[stamp for stamp in stamps if start<stamp<=stop])
+        points = entry_history_points(schedule, intervals, start, stop, step_minutes, **options)
         if requested_stop>=datetime.now(timezone.utc) and points:
             seated = "p.IsConfirmedSeat=1" if fmt == "RING" else "p.IsLiveOwner=1"
             live=self.db.one(f"""SELECT COUNT(*) AS n FROM backoffice.EntryPresence p {ENTRY_LOBBY_JOIN}
@@ -933,4 +974,4 @@ class Store:
                 point['humans'] = sample.get('humans')
                 point['human_partial'] = sample.get('partial', False)
         return {"format": fmt, "from": from_day.isoformat(), "to": to_day.isoformat(), "timezone": site["timezone"],
-                "step_minutes": step_minutes, "points": points, "human_seats": humans}
+                "step_minutes": step_minutes, "points": points, "historical_targets": historical, "human_seats": humans}

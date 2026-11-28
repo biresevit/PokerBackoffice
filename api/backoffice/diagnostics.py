@@ -40,7 +40,7 @@ def prepare_logs(store, site_id):
 
 
 def dispatch(store, site_id, method, tail, body):
-    store.site(site_id)
+    site = store.site(site_id)
     ctx = store.ctx
     scope = dict(customer_id=ctx.customer_id, site_id=site_id, provider=ctx.provider, subject=ctx.subject)
     base = os.getenv('POKERFILL_DIAGNOSTICS_URL', '').rstrip('/')
@@ -63,6 +63,33 @@ def dispatch(store, site_id, method, tail, body):
         try:UUID(rid)
         except ValueError:raise Error(400,'A valid request ID is required') from None
         path, payload = '/investigations', dict(scope=scope, prompt=prompt.strip(), request_id=rid)
+        from datetime import datetime, timedelta, timezone
+        from zoneinfo import ZoneInfo
+        mode = body.get('time_mode')
+        if mode == 'now':
+            end = datetime.now(timezone.utc)
+            start = end - timedelta(hours=1)
+        elif mode == 'incident':
+            zone = ZoneInfo(site['timezone'])
+            def parse_local(field):
+                value = body.get(field)
+                if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}', value):
+                    raise Error(400, 'Enter valid From and To dates and times.')
+                try:
+                    local = datetime.strptime(value, '%Y-%m-%dT%H:%M')
+                except ValueError:
+                    raise Error(400, 'Enter valid From and To dates and times.') from None
+                first = local.replace(tzinfo=zone, fold=0)
+                if first.utcoffset() != local.replace(tzinfo=zone, fold=1).utcoffset():
+                    raise Error(400, 'Choose times outside the daylight-saving clock change.')
+                return first.astimezone(timezone.utc)
+            start, end = parse_local('from_local'), parse_local('to_local')
+            if end <= start or end - start > timedelta(days=7) or end > datetime.now(timezone.utc):
+                raise Error(400, 'Choose an incident window of up to seven days that ends in the past.')
+        elif mode is not None:
+            raise Error(400, 'Choose Right now or Historical incident.')
+        if mode is not None:
+            payload['window'] = dict(from_utc=start.isoformat(), to_utc=end.isoformat(), mode=mode)
         parent=body.get('parent_id')
         if parent is not None:
             if not isinstance(parent,str) or not re.fullmatch(r'[0-9a-fA-F-]{36}',parent):
@@ -86,6 +113,7 @@ def dispatch(store, site_id, method, tail, body):
     try:
         with urllib.request.urlopen(request, timeout=8) as response:
             result=json.loads(response.read(2_000_000))
+        if method == 'GET' and tail is None:result['site_timezone']=site['timezone']
         if collection is not None:result['log_collection']=collection
         return result
     except urllib.error.HTTPError as e:
