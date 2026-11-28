@@ -9,7 +9,7 @@ export function installDiagnostics({$,esc,state,pages,render,siteApi}){
    <h2 id="diagnosis-compose-title">What would you like to investigate?</h2><p id="diagnosis-context" class="sub">A new investigation starts without conversation history.</p>
    <form id="diagnosis-form"><label for="diagnosis-prompt">Your question</label><textarea id="diagnosis-prompt" rows="4" minlength="3" maxlength="2000" required placeholder="Why are fewer ring entries running than scheduled?"></textarea>
    <label for="diagnosis-time-mode">Time window</label>
-   <select id="diagnosis-time-mode"><option value="now">Right now ? past hour</option><option value="incident">Historical incident</option></select>
+   <select id="diagnosis-time-mode"><option value="now">Right now · past hour</option><option value="incident">Historical incident</option></select>
    <div id="diagnosis-incident" hidden>
     <p class="sub" id="diagnosis-timezone"></p>
     <label for="diagnosis-from">From</label><input id="diagnosis-from" type="datetime-local" disabled>
@@ -85,7 +85,7 @@ export function installDiagnostics({$,esc,state,pages,render,siteApi}){
      if(active()&&selected===id){
       const transient=e instanceof TypeError||/unavailable|timed out|request failed \(50[0234]\)/i.test(e.message);
       if(transient&&++failures<5){
-       $('#diagnosis-error').textContent='Status temporarily unavailable. Retrying?';
+       $('#diagnosis-error').textContent='Status temporarily unavailable. Retrying…';
       }else{
        $('#diagnosis-error').textContent=e.message;
        clearInterval(state.poll);terminal=true;
