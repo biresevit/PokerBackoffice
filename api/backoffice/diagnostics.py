@@ -112,7 +112,7 @@ def dispatch(store, site_id, method, tail, body):
         headers={'Content-Type':'application/json', 'Authorization':'Bearer '+token})
     try:
         # The diagnosis app sleeps when unused; a first request waits while it starts (the API itself is cut off at 45 s).
-        with urllib.request.urlopen(request, timeout=35) as response:
+        with urllib.request.urlopen(request, timeout=40) as response:
             result=json.loads(response.read(2_000_000))
         if method == 'GET' and tail is None:result['site_timezone']=site['timezone']
         if collection is not None:result['log_collection']=collection
@@ -127,5 +127,7 @@ def dispatch(store, site_id, method, tail, body):
         if e.code in (404,409,429):
             raise Error(e.code, {404:'Diagnosis request not found',409:'Request ID already used',429:'Investigation limit reached; try again later'}[e.code])
         raise Error(503, 'Diagnostic service unavailable') from None
+    except TimeoutError:
+        raise Error(503, 'The diagnosis service is starting. Try again in a few seconds.') from None
     except (OSError, ValueError):
         raise Error(503, 'Diagnostic service unavailable. Check the diagnostic service configuration.') from None
