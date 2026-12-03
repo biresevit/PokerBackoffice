@@ -111,7 +111,8 @@ def dispatch(store, site_id, method, tail, body):
     request = urllib.request.Request(base+path, data=json.dumps(payload).encode(), method='POST',
         headers={'Content-Type':'application/json', 'Authorization':'Bearer '+token})
     try:
-        with urllib.request.urlopen(request, timeout=8) as response:
+        # The diagnosis app sleeps when unused; a first request waits while it starts (the API itself is cut off at 45 s).
+        with urllib.request.urlopen(request, timeout=35) as response:
             result=json.loads(response.read(2_000_000))
         if method == 'GET' and tail is None:result['site_timezone']=site['timezone']
         if collection is not None:result['log_collection']=collection
