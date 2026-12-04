@@ -58,7 +58,8 @@ def main():
   z.write(ROOT.parent/'PokerController/updater/Install-Updater.ps1','Install-Updater.ps1')
   z.writestr('README.txt','Download the machine enrollment JSON from Updates in the backoffice. Run Install-Updater.ps1 -ConfigPath <file> -ControllerRoot <existing PokerController folder>. The updater starts on user logon. Existing applications continue running until a rollout has drained their sessions.')
  raw=os.environ['StorageConnString'];values=dict(v.split('=',1) for v in raw.split(';') if '=' in v)
- service=BlobServiceClient.from_connection_string(raw);container=service.get_container_client('client-releases')
+ service=BlobServiceClient.from_connection_string(raw,max_single_put_size=2**21,max_block_size=2**21)  # 2 MB blocks: a slow line timed out on one 62 MB write
+ container=service.get_container_client('client-releases')
  try:container.create_container()
  except ResourceExistsError:pass
  urls=[]
