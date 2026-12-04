@@ -52,7 +52,8 @@ def username(value):
     return value.strip()
 
 
-def parse_csv(text):
+def parse_csv(text, *, emails=True):
+    """Accounts of an import file. emails=False: the site's logins are a username and a password."""
     if not isinstance(text, str) or len(text.encode()) > 1024 * 1024:
         raise Error(400, "CSV must be smaller than 1 MB")
     reader = csv.reader(io.StringIO(text.lstrip("\ufeff")), strict=True)
@@ -84,7 +85,9 @@ def parse_csv(text):
                 raise Error(400, f"Line {line}: invalid email {email}")
             if len(password) > 200 or any(ord(c) < 32 for c in password):
                 raise Error(400, f"Line {line}: password must be at most 200 printable characters")
-            if bool(email) != bool(password):
+            if email and not emails:
+                raise Error(400, f"Line {line}: accounts of this site have no email, only a password")
+            if emails and bool(email) != bool(password):
                 raise Error(400, f"Line {line}: give both email and password, or neither")
             rows.append({"username": name, "strategy": profile, "email": email or None, "password": password or None})
             seen.add(name.casefold())

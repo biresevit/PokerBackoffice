@@ -380,7 +380,7 @@ class Store:
                                 "reason": "Already used on another site"})
                 continue
             # A blank profile or login leaves an existing account's one as it is.
-            login = old and row["email"] is not None and (row["email"], row["password"]) != (old["email"], old["password"])
+            login = old and row["password"] is not None and (row["email"], row["password"]) != (old["email"], old["password"])
             kind = ("create" if not old else "restore" if old["deleted"] else
                     "update" if row["strategy"] is not None and row["strategy"] != old["strategy"] or login else "unchanged")
             changes.append(dict(row, kind=kind, id=old["id"] if old else None))
@@ -401,7 +401,7 @@ class Store:
         site = self.site(site_id, lock=apply, version=body.get("version"))
         if self.ctx.role != "operator":
             raise Error(403, "Your account has view-only access")
-        rows = parse_csv(body.get("csv"))
+        rows = parse_csv(body.get("csv"), emails=site["platform"] != "RunYourOwnPokerSite")
         preview = self._import_plan(site_id, site, rows, body.get("mode", "upsert"))
         if not apply:
             # Passwords never go back to the browser; the token still covers them.

@@ -116,6 +116,9 @@ def test_csv_takes_the_login_after_the_username():
         parse_csv("username,password,email\nann,pw,\n")
     with pytest.raises(Error, match="invalid email"):
         parse_csv("username,password,email\nann,pw,not-an-email\n")
+    assert parse_csv("username,password\nann,pw\n", emails=False)[0] == {"username": "ann", "strategy": None, "email": None, "password": "pw"}
+    with pytest.raises(Error, match="no email"):
+        parse_csv("username,password,email\nann,pw,a@x.io\n", emails=False)
     with pytest.raises(Error, match="header"):
         parse_csv("password,username\npw,ann\n")
 

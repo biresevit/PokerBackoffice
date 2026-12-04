@@ -43,7 +43,7 @@ class Chat:
             WHERE m.SiteId=%s AND m.IsHuman=1 AND m.IsHistorical=0 ORDER BY m.MessageId DESC""",site_id)
         bluffpoker=site.get('platform')=='BluffPokerPlatform'
         return {'items':rows,'unread':sum(r['unread'] for r in rows),'latest_human':latest,
-                'max_message_length':300 if bluffpoker else 2000,'server_history':not bluffpoker}
+                'max_message_length':300 if bluffpoker else 2000,'server_history':site.get('platform') not in ('BluffPokerPlatform','RunYourOwnPokerSite')}
 
     def messages(self,site_id,table_id,query):
         self._scope(site_id)
