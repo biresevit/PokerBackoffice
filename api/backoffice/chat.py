@@ -85,7 +85,7 @@ class Chat:
             entry_id=str(uuid.UUID(str(body.get('entry_id'))))
         except (ValueError,AttributeError): raise Error(400,'Invalid chat request')
         text=body.get('text')
-        maximum=300 if site.get('platform')=='BluffPokerPlatform' else 2000
+        maximum=300 if site.get('platform') in ('BluffPokerPlatform','RunYourOwnPokerSite') else 2000
         if not isinstance(text,str) or not text.strip() or len(text.strip().encode("utf-16-le"))>maximum*2 or '\x00' in text:
             raise Error(400,f'Enter a message of 1 to {maximum} characters')
         text=text.strip()
