@@ -2,7 +2,7 @@
 // Each refreshes only its data; inputs and selections are built once, so typing is never interrupted.
 export function installLivePanel({$, esc, siteApi, toast, state, date}) {
  let tableId = null;
- const chatMaximum = () => state.site?.platform === 'BluffPokerPlatform' ? 300 : 2000;
+ const chatMaximum = () => ['BluffPokerPlatform','RunYourOwnPokerSite'].includes(state.site?.platform) ? 300 : 2000;
 
  const panels = [];
  function drawer(side, title, body) {

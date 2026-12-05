@@ -1,7 +1,7 @@
 import {liveDisplaySnapshot,formatLiveAmount} from './live-amounts.js?v=20261103.nativechips1';
 import {weeklyTargetChart,bindWeeklyTargetChart} from './weekly-targets.js?v=20261116.schedule-toolbar';
 import {ManualControls} from './manual-controls.js?v=20261103.tmanual1';
-import {installLivePanel} from './live-panel.js?v=20261111.bluffchat1';
+import {installLivePanel} from './live-panel.js?v=20261205.ryopschat';
 import {installDistributions} from './distributions-ui.js?v=20261112.accounts1';
 import {installAccounts,capacity as accountCapacity} from './accounts-ui.js?v=20261112.accounts2';
 import {installMtts} from './mtt-ui.js?v=20261112.mtt1';
