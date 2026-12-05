@@ -79,20 +79,24 @@ class MachineLogs:
                 'filename':f'machine-{mid}-logs-{guid(rid)}.zip'}
 
 
+# A PC's agent is enrolled under one site, but its logs may be requested from any site of the same customer.
+SAME_CUSTOMER='SELECT s.SiteId FROM scheduler.Site s JOIN scheduler.Site own ON own.CustomerId=s.CustomerId WHERE own.SiteId=%s'
+
+
 def collector_request(db,mid,headers,body,action,blobs=None):
     identity=machine_status(db,mid,headers)  # Validates enrollment, active customer and machine; does not alter updater identity.
     db.execute('UPDATE scheduler.MachineUpdateAgent SET LogCollectorVersion=%s,LogCollectorHeartbeatUtc=SYSUTCDATETIME() WHERE MachineId=%s',str(body.get('collector_version',''))[:30],mid)
     now=datetime.now(timezone.utc).replace(tzinfo=None)
     if action=='logs-poll':
         row=db.one('''SELECT TOP(1) * FROM backoffice.MachineLogRequest WITH(UPDLOCK,READPAST,ROWLOCK)
-            WHERE MachineId=%s AND SiteId=%s AND ExpiresUtc>SYSUTCDATETIME()
+            WHERE MachineId=%s AND SiteId IN('''+SAME_CUSTOMER+''') AND ExpiresUtc>SYSUTCDATETIME()
               AND (Status='queued' OR (Status IN ('collecting','uploading') AND ClaimUntilUtc<SYSUTCDATETIME())) ORDER BY CreatedUtc''',mid,identity['site_id'])
         if not row:return {'request':None}
         token=str(uuid.uuid4())
         db.execute("UPDATE backoffice.MachineLogRequest SET Status='collecting',ClaimToken=%s,ClaimUntilUtc=DATEADD(minute,15,SYSUTCDATETIME()),UpdatedUtc=SYSUTCDATETIME(),Detail='Collecting diagnostic logs.' WHERE RequestId=%s",token,row['RequestId'])
         return {'request':{'id':str(row['RequestId']),'claim':token,'hours':row['Hours'],'upload_url':(blobs or Blobs()).url(row['BlobName'],write=True),'max_bytes':MAX_BYTES}}
     row=db.one('''SELECT * FROM backoffice.MachineLogRequest WITH(UPDLOCK,HOLDLOCK)
-        WHERE RequestId=%s AND MachineId=%s AND SiteId=%s''',guid(body.get('id')),mid,identity['site_id'])
+        WHERE RequestId=%s AND MachineId=%s AND SiteId IN('''+SAME_CUSTOMER+''')''',guid(body.get('id')),mid,identity['site_id'])
     if not row or str(row['ClaimToken']).lower()!=guid(body.get('claim')) or row['ExpiresUtc']<=now or not row['ClaimUntilUtc'] or row['ClaimUntilUtc']<=now:raise Error(409,'Log collection claim expired')
     phase=body.get('phase')
     if row['Status']=='ready' and phase=='ready':return {'accepted':True}
